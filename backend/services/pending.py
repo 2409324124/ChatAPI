@@ -34,7 +34,7 @@ class PendingTurnRegistry:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._by_request_id: dict[str, PendingTurn] = {}
-        self._by_conversation_id: dict[str, str] = {}
+        self._by_conversation_id: dict[str, list[str]] = {}
 
     def register(
         self,
@@ -48,8 +48,6 @@ class PendingTurnRegistry:
         available_tool_schemas: dict[str, dict[str, Any]] | None = None,
     ) -> PendingTurn:
         with self._lock:
-            if conversation_id in self._by_conversation_id:
-                raise ValueError("conversation is waiting for a reply")
             pending = PendingTurn(
                 request_id=f"resp_{uuid.uuid4().hex}",
                 conversation_id=conversation_id,
@@ -61,15 +59,25 @@ class PendingTurnRegistry:
                 available_tool_schemas=available_tool_schemas or {},
             )
             self._by_request_id[pending.request_id] = pending
-            self._by_conversation_id[conversation_id] = pending.request_id
+            self._by_conversation_id.setdefault(conversation_id, []).append(pending.request_id)
             return pending
 
     def get_by_conversation(self, conversation_id: str) -> PendingTurn | None:
         with self._lock:
-            request_id = self._by_conversation_id.get(conversation_id)
-            if not request_id:
-                return None
+            return self._oldest_pending_locked(conversation_id)
+
+    def get_by_request(self, request_id: str) -> PendingTurn | None:
+        with self._lock:
             return self._by_request_id.get(request_id)
+
+    def count_by_conversation(self, conversation_id: str, *, exclude_request_id: str | None = None) -> int:
+        with self._lock:
+            request_ids = self._by_conversation_id.get(conversation_id, [])
+            return sum(
+                1
+                for request_id in request_ids
+                if request_id != exclude_request_id and self._by_request_id.get(request_id) is not None
+            )
 
     def resolve(
         self,
@@ -81,13 +89,13 @@ class PendingTurnRegistry:
         response_mode: str = "assistant_message",
         response_output_items: list[dict[str, Any]] | None = None,
         response_output_text: str | None = None,
+        request_id: str | None = None,
     ) -> PendingTurn:
         with self._lock:
-            request_id = self._by_conversation_id.get(conversation_id)
-            if not request_id:
-                raise ValueError("conversation is not waiting for a reply")
-            pending = self._by_request_id.get(request_id)
+            pending = self._by_request_id.get(request_id) if request_id else self._oldest_pending_locked(conversation_id)
             if pending is None or pending.owner_id != owner_id:
+                raise ValueError("conversation is not waiting for a reply")
+            if pending.conversation_id != conversation_id:
                 raise ValueError("conversation is not waiting for a reply")
             if pending.resolved or pending.event.is_set():
                 raise ValueError("conversation reply is already completed")
@@ -118,13 +126,13 @@ class PendingTurnRegistry:
         conversation_id: str,
         owner_id: str,
         chunk: str,
+        request_id: str | None = None,
     ) -> PendingTurn:
         with self._lock:
-            request_id = self._by_conversation_id.get(conversation_id)
-            if not request_id:
-                raise ValueError("conversation is not waiting for a reply")
-            pending = self._by_request_id.get(request_id)
+            pending = self._by_request_id.get(request_id) if request_id else self._oldest_pending_locked(conversation_id)
             if pending is None or pending.owner_id != owner_id:
+                raise ValueError("conversation is not waiting for a reply")
+            if pending.conversation_id != conversation_id:
                 raise ValueError("conversation is not waiting for a reply")
             if pending.resolved or pending.event.is_set():
                 raise ValueError("conversation reply is already completed")
@@ -139,13 +147,13 @@ class PendingTurnRegistry:
         conversation_id: str,
         owner_id: str,
         error_message: str,
+        request_id: str | None = None,
     ) -> PendingTurn:
         with self._lock:
-            request_id = self._by_conversation_id.get(conversation_id)
-            if not request_id:
-                raise ValueError("conversation is not waiting for a reply")
-            pending = self._by_request_id.get(request_id)
+            pending = self._by_request_id.get(request_id) if request_id else self._oldest_pending_locked(conversation_id)
             if pending is None or pending.owner_id != owner_id:
+                raise ValueError("conversation is not waiting for a reply")
+            if pending.conversation_id != conversation_id:
                 raise ValueError("conversation is not waiting for a reply")
             if pending.resolved or pending.event.is_set():
                 raise ValueError("conversation reply is already completed")
@@ -160,16 +168,13 @@ class PendingTurnRegistry:
         *,
         conversation_id: str,
         owner_id: str,
+        request_id: str | None = None,
     ) -> PendingTurn | None:
         with self._lock:
-            request_id = self._by_conversation_id.get(conversation_id)
-            if not request_id:
-                return None
-            pending = self._by_request_id.get(request_id)
+            pending = self._by_request_id.get(request_id) if request_id else self._oldest_pending_locked(conversation_id)
             if pending is None or pending.owner_id != owner_id:
                 return None
-            self._by_request_id.pop(request_id, None)
-            self._by_conversation_id.pop(conversation_id, None)
+            self._remove_locked(pending.request_id, pending.conversation_id)
             return pending
 
     def wait(self, request_id: str) -> PendingTurn:
@@ -179,6 +184,24 @@ class PendingTurnRegistry:
             raise ValueError("response not found")
         pending.event.wait()
         with self._lock:
-            self._by_request_id.pop(request_id, None)
-            self._by_conversation_id.pop(pending.conversation_id, None)
+            self._remove_locked(request_id, pending.conversation_id)
         return pending
+
+    def _oldest_pending_locked(self, conversation_id: str) -> PendingTurn | None:
+        request_ids = self._by_conversation_id.get(conversation_id, [])
+        while request_ids:
+            pending = self._by_request_id.get(request_ids[0])
+            if pending is not None:
+                return pending
+            request_ids.pop(0)
+        self._by_conversation_id.pop(conversation_id, None)
+        return None
+
+    def _remove_locked(self, request_id: str, conversation_id: str) -> None:
+        self._by_request_id.pop(request_id, None)
+        request_ids = self._by_conversation_id.get(conversation_id, [])
+        request_ids = [item for item in request_ids if item != request_id]
+        if request_ids:
+            self._by_conversation_id[conversation_id] = request_ids
+        else:
+            self._by_conversation_id.pop(conversation_id, None)

@@ -204,6 +204,14 @@ export type SystemConfig = {
   public_statistics: boolean
   title_enabled: boolean
   title: string
+  fallback_enabled: boolean
+  fallback_base_url: string
+  fallback_api_key?: string
+  has_fallback_api_key: boolean
+  fallback_model: string
+  fallback_timeout_seconds: number
+  fallback_system_prompt: string
+  human_wait_timeout_seconds: number
   external_registration_enabled: boolean
   email_verification_enabled: boolean
   email_provider: string

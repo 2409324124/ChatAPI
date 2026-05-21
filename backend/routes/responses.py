@@ -55,7 +55,25 @@ def register_response_routes(app: Flask, *, deps: AppDependencies) -> None:
                 return stream_anthropic_turn(**stream_kwargs)
             return stream_pending_turn(**stream_kwargs)
 
+        def fallback_response():
+            result = coordinator.run_fallback_for_pending(pending, data)
+            if isinstance(result, tuple):
+                body, status = result
+                return jsonify(body), status
+            return jsonify(result)
+
+        owner_id = auth.owner_id()
+        realtime_online = bool(
+            realtime is not None
+            and getattr(realtime, "count_owner_connections", lambda _owner: 0)(owner_id) > 0
+        )
+        if not realtime_online:
+            return fallback_response()
+
+        fallback_config = system_config_store.get_fallback_config(deps.settings)
+        human_wait_timeout_seconds = float(fallback_config.get("human_wait_timeout_seconds") or 30)
         client_socket = request.environ.get("werkzeug.socket")
+        waited_seconds = 0.0
         while True:
             if pending.event.is_set():
                 waited = deps.pending_turns.wait(pending.request_id)
@@ -78,7 +96,13 @@ def register_response_routes(app: Flask, *, deps: AppDependencies) -> None:
                     status=499,
                 )
                 return jsonify(body), status
-            pending.event.wait(0.5)
+            wait_seconds = min(0.5, max(0.001, human_wait_timeout_seconds - waited_seconds))
+            pending.event.wait(wait_seconds)
+            waited_seconds += wait_seconds
+            if pending.event.is_set():
+                continue
+            if waited_seconds >= human_wait_timeout_seconds:
+                return fallback_response()
 
     @app.post("/responses")
     @app.post("/v1/responses")
@@ -178,7 +202,7 @@ def register_response_routes(app: Flask, *, deps: AppDependencies) -> None:
     @auth.require_admin
     def get_system_config():
         available_email_providers = get_available_email_providers()
-        snapshot = system_config_store.get_system_config_snapshot()
+        snapshot = system_config_store.get_system_config_snapshot(deps.settings)
         snapshot["email_provider"] = resolve_email_provider(
             str(snapshot.get("email_provider", "")),
             available_email_providers,
@@ -209,7 +233,7 @@ def register_response_routes(app: Flask, *, deps: AppDependencies) -> None:
 
         return {
             "ok": True,
-            **system_config_store.get_system_config_snapshot(),
+            **system_config_store.get_system_config_snapshot(deps.settings),
             "image_usage": deps.image_store.storage_usage(deps.store.iter_messages()),
             "email_provider_options": available_email_providers,
         }

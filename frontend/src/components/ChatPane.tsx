@@ -39,6 +39,7 @@ type ChatPaneProps = {
   chatScrollRef: RefObject<HTMLDivElement | null>
   composer: string
   composerMode: ComposerMode
+  currentRequestId: string
   draftBuffer: string
   handleComposerKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   isMobile: boolean
@@ -69,6 +70,7 @@ export function ChatPane(props: ChatPaneProps) {
     chatScrollRef,
     composer,
     composerMode,
+    currentRequestId,
     draftBuffer,
     handleComposerKeyDown,
     isMobile,
@@ -216,6 +218,11 @@ export function ChatPane(props: ChatPaneProps) {
                 </Button>
               </div>
             )}
+            {currentRequestId ? (
+              <Typography.Text className="composer-request-id">
+                当前请求 ID：{currentRequestId}
+              </Typography.Text>
+            ) : null}
             <div className="composer-mode-row">
               <Segmented
                 value={composerMode}

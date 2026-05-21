@@ -9,6 +9,7 @@ from ..repositories import build_title
 from .automation_rules import AutomationRuleEngine
 from .ntfy import notify_new_message
 from .output_controller import TurnOutputController
+from .fallback_client import FallbackChatClient, FallbackChatResult
 from .payload_anthropic import build_anthropic_message_response
 from .payload_chat_completions import build_chat_completion_response
 from .payload_openai import (
@@ -24,6 +25,7 @@ from .turn_request_tools import (
 )
 from .turn_protocols import (
     build_message_debug_metadata,
+    build_protocol_response_id,
     extract_chatbox_comparable_request_messages,
     extract_context_text,
     extract_request_messages,
@@ -154,17 +156,6 @@ class TurnCoordinator:
         )
         if conversation is None:
             conversation = self.store.create_conversation(owner, title=build_title(context_text))
-
-        existing_pending = self.pending_turns.get_by_conversation(conversation.id)
-        if existing_pending is not None:
-            if resolved_conversation is not None and resolved_conversation.source == "history":
-                conversation = self.store.create_conversation(owner, title=build_title(context_text))
-            else:
-                return build_openai_error(
-                    "conversation is waiting for a reply",
-                    code="conflict",
-                    status=409,
-                )
 
         extracted_messages = extract_request_messages(
             self.store,
@@ -325,6 +316,64 @@ class TurnCoordinator:
         payload["input_text"] = pending.input_text
         return payload
 
+    def run_fallback_for_pending(self, pending: PendingTurn, request_data: dict[str, Any]):
+        config = self._deps.system_config_store.get_fallback_config(self.settings)
+        try:
+            result = FallbackChatClient.from_config(config).complete(
+                request_data=request_data,
+                request_format=pending.request_format,
+                input_text=pending.input_text,
+                request_model=pending.model,
+            )
+            self._record_fallback_result(pending, result)
+            waited = self.pending_turns.wait(pending.request_id)
+            return self.finalize_pending_turn(waited)
+        except Exception as error:
+            self.pending_turns.discard(
+                conversation_id=pending.conversation_id,
+                owner_id=pending.owner_id,
+                request_id=pending.request_id,
+            )
+            return build_openai_error(str(error), code="fallback_failed", status=502)
+
+    def _record_fallback_result(self, pending: PendingTurn, result: FallbackChatResult) -> None:
+        response_id = build_protocol_response_id(pending.request_format, pending.request_id)
+        assistant_metadata = {
+            "provider": "fallback",
+            "model": result.model or pending.model,
+            "response_mode": "assistant_message",
+        }
+        updated_conversation = self.store.record_assistant_reply(
+            pending.conversation_id,
+            pending.owner_id,
+            pending.input_text,
+            result.text,
+            response_id=response_id,
+            assistant_metadata=assistant_metadata,
+        )
+        self.store.update_conversation(
+            pending.conversation_id,
+            pending.owner_id,
+            metadata={
+                **updated_conversation.metadata,
+                "realtime_status": "waiting"
+                if self.pending_turns.count_by_conversation(pending.conversation_id, exclude_request_id=pending.request_id) > 0
+                else "closed",
+                "realtime_draft_text": "",
+            },
+        )
+        self._notify(pending.owner_id, pending.conversation_id)
+        self.pending_turns.resolve(
+            conversation_id=pending.conversation_id,
+            owner_id=pending.owner_id,
+            assistant_text=result.text,
+            response_id=response_id,
+            response_mode="assistant_message",
+            response_output_items=[],
+            response_output_text=result.text,
+            request_id=pending.request_id,
+        )
+
     def complete_manual_output(self, data: dict[str, Any]):
         if not isinstance(data, dict):
             return {"error": "request body must be a JSON object"}, 400
@@ -342,11 +391,12 @@ class TurnCoordinator:
             if not tool_call_id:
                 tool_call_id = f"call_{uuid.uuid4().hex[:24]}"
         conversation_id = str(data.get("conversation_id", "")).strip()
+        request_id = str(data.get("request_id", "")).strip()
         owner = self.auth.owner_id()
         if not conversation_id:
             return {"error": "conversation_id is required"}, 400
 
-        pending = self.pending_turns.get_by_conversation(conversation_id)
+        pending = self.pending_turns.get_by_request(request_id) if request_id else self.pending_turns.get_by_conversation(conversation_id)
         if pending is None:
             return {"error": "conversation is not waiting for a reply"}, 409
         if pending.owner_id != owner:
@@ -362,6 +412,7 @@ class TurnCoordinator:
                     provider="human",
                     model=str(data.get("model") or pending.model or "mock-gpt-4.1-mini"),
                     tool_call_id=tool_call_id,
+                    request_id=request_id or None,
                 )
                 assistant_text = pending.assistant_text
             else:
@@ -370,6 +421,7 @@ class TurnCoordinator:
                     owner_id=owner,
                     provider="human",
                     model=str(data.get("model") or pending.model or "mock-gpt-4.1-mini"),
+                    request_id=request_id or None,
                 )
                 assistant_text = pending.assistant_text
         except ValueError as error:
@@ -394,6 +446,7 @@ class TurnCoordinator:
         if not text:
             return {"error": "text is required"}, 400
         conversation_id = str(data.get("conversation_id", "")).strip()
+        request_id = str(data.get("request_id", "")).strip()
         owner = self.auth.owner_id()
         if not conversation_id:
             return {"error": "conversation_id is required"}, 400
@@ -403,6 +456,7 @@ class TurnCoordinator:
                 conversation_id=conversation_id,
                 owner_id=owner,
                 text=text,
+                request_id=request_id or None,
             )
         except ValueError as error:
             return {"error": str(error)}, 409

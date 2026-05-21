@@ -60,9 +60,13 @@ export function SystemSettingsPanel({ open, onClose }: SystemSettingsPanelProps)
   async function handleSave() {
     setSaving(true)
     try {
+      const payload: SystemConfig = {
+        ...config,
+        fallback_api_key: config.fallback_api_key?.trim() || undefined,
+      }
       const data = await requestJson<{ ok: boolean } & SystemConfig>('/api/config/system', {
         method: 'POST',
-        body: JSON.stringify(config),
+        body: JSON.stringify(payload),
       })
       const nextConfig = normalizeSystemConfig(data)
       setConfig(nextConfig)
@@ -116,6 +120,73 @@ export function SystemSettingsPanel({ open, onClose }: SystemSettingsPanelProps)
             unCheckedChildren="关闭"
             onChange={(checked) => updateSection('public_statistics', checked)}
           />
+        </div>
+
+        <div className="system-settings-row">
+          <Typography.Text className="system-settings-row-title">Fallback 启用</Typography.Text>
+          <div className="system-settings-row-body">
+            <Typography.Text className="system-settings-row-help">
+              开启后，人工等待超时可切换到 fallback 模型自动回复。
+            </Typography.Text>
+          </div>
+          <Switch
+            checked={config.fallback_enabled}
+            checkedChildren="启用"
+            unCheckedChildren="关闭"
+            onChange={(checked) => updateSection('fallback_enabled', checked)}
+          />
+        </div>
+
+        <div className="system-settings-row system-settings-row-stacked">
+          <Typography.Text className="system-settings-row-title">Fallback 设置</Typography.Text>
+          <div className="system-settings-row-body system-settings-row-body-stacked">
+            <Typography.Text className="system-settings-row-help-static">
+              API Key 不会回显；留空表示保存时不修改当前 Key。当前状态：{config.has_fallback_api_key ? '已设置' : '未设置'}。
+            </Typography.Text>
+            <div className="system-settings-compact system-settings-compact-fallback">
+              <Input
+                addonBefore="Base URL"
+                value={config.fallback_base_url}
+                placeholder="https://api.example.com/v1"
+                allowClear
+                onChange={(event) => updateSection('fallback_base_url', event.target.value)}
+              />
+              <Input.Password
+                addonBefore="API Key"
+                value={config.fallback_api_key ?? ''}
+                placeholder={config.has_fallback_api_key ? '已设置，留空不修改' : '未设置'}
+                allowClear
+                onChange={(event) => updateSection('fallback_api_key', event.target.value)}
+              />
+              <Input
+                addonBefore="模型名"
+                value={config.fallback_model}
+                placeholder="gpt-4o-mini"
+                allowClear
+                onChange={(event) => updateSection('fallback_model', event.target.value)}
+              />
+              <InputNumber
+                addonBefore="Fallback timeout"
+                value={config.fallback_timeout_seconds}
+                min={1}
+                precision={0}
+                onChange={(value) => updateSection('fallback_timeout_seconds', Math.max(1, Number(value ?? 1)))}
+              />
+              <InputNumber
+                addonBefore="人工等待秒数"
+                value={config.human_wait_timeout_seconds}
+                min={1}
+                precision={0}
+                onChange={(value) => updateSection('human_wait_timeout_seconds', Math.max(1, Number(value ?? 1)))}
+              />
+            </div>
+            <Input.TextArea
+              value={config.fallback_system_prompt}
+              placeholder="Fallback system prompt"
+              autoSize={{ minRows: 2, maxRows: 6 }}
+              onChange={(event) => updateSection('fallback_system_prompt', event.target.value)}
+            />
+          </div>
         </div>
 
         <div className="system-settings-row">

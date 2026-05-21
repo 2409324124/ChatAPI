@@ -26,11 +26,13 @@ class TurnOutputController:
         conversation_id: str,
         owner_id: str,
         text: str,
+        request_id: str | None = None,
     ):
         pending = self._pending_turns.add_draft(
             conversation_id=conversation_id,
             owner_id=owner_id,
             chunk=normalize_message_text(text),
+            request_id=request_id,
         )
         conversation = self._store.get_conversation(conversation_id, owner_id)
         if conversation is not None:
@@ -53,8 +55,9 @@ class TurnOutputController:
         owner_id: str,
         provider: str,
         model: str | None = None,
+        request_id: str | None = None,
     ):
-        pending = self._require_pending(conversation_id, owner_id)
+        pending = self._require_pending(conversation_id, owner_id, request_id=request_id)
         assistant_text = pending.draft_text
         if not assistant_text.strip():
             raise ValueError("assistant message text is required")
@@ -77,7 +80,7 @@ class TurnOutputController:
             owner_id,
             metadata={
                 **updated_conversation.metadata,
-                "realtime_status": "closed",
+                "realtime_status": self._next_realtime_status(conversation_id, pending.request_id),
                 "realtime_draft_text": "",
             },
         )
@@ -90,6 +93,7 @@ class TurnOutputController:
             response_mode="assistant_message",
             response_output_items=[],
             response_output_text=assistant_text,
+            request_id=pending.request_id,
         )
         return resolved, assistant_metadata
 
@@ -103,8 +107,9 @@ class TurnOutputController:
         provider: str,
         model: str | None = None,
         tool_call_id: str | None = None,
+        request_id: str | None = None,
     ):
-        pending = self._require_pending(conversation_id, owner_id)
+        pending = self._require_pending(conversation_id, owner_id, request_id=request_id)
         call_id = tool_call_id or f"call_{uuid.uuid4().hex[:24]}"
         assistant_text = f"{tool_name}({arguments})"
         response_id = build_protocol_response_id(pending.request_format, pending.request_id)
@@ -139,7 +144,7 @@ class TurnOutputController:
             owner_id,
             metadata={
                 **updated_conversation.metadata,
-                "realtime_status": "closed",
+                "realtime_status": self._next_realtime_status(conversation_id, pending.request_id),
                 "realtime_draft_text": "",
             },
         )
@@ -152,6 +157,7 @@ class TurnOutputController:
             response_mode="tool_call",
             response_output_items=output_items,
             response_output_text="",
+            request_id=pending.request_id,
         )
         return resolved, assistant_metadata
 
@@ -161,18 +167,27 @@ class TurnOutputController:
         conversation_id: str,
         owner_id: str,
         error_message: str,
+        request_id: str | None = None,
     ):
         return self._pending_turns.abort(
             conversation_id=conversation_id,
             owner_id=owner_id,
             error_message=error_message,
+            request_id=request_id,
         )
 
-    def _require_pending(self, conversation_id: str, owner_id: str):
-        pending = self._pending_turns.get_by_conversation(conversation_id)
+    def _require_pending(self, conversation_id: str, owner_id: str, *, request_id: str | None = None):
+        pending = self._pending_turns.get_by_request(request_id) if request_id else self._pending_turns.get_by_conversation(conversation_id)
         if pending is None or pending.owner_id != owner_id:
             raise ValueError("conversation is not waiting for a reply")
+        if pending.conversation_id != conversation_id:
+            raise ValueError("conversation is not waiting for a reply")
         return pending
+
+    def _next_realtime_status(self, conversation_id: str, completed_request_id: str) -> str:
+        if self._pending_turns.count_by_conversation(conversation_id, exclude_request_id=completed_request_id) > 0:
+            return "waiting"
+        return "closed"
 
     def _notify(self, owner_id: str, conversation_id: str) -> None:
         if self._publish_sync is None:

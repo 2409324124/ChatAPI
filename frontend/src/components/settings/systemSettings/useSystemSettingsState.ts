@@ -16,6 +16,14 @@ export function useSystemSettingsState() {
     () => ({
       public_statistics: config.public_statistics !== savedConfig.public_statistics,
       title: config.title_enabled !== savedConfig.title_enabled || config.title !== savedConfig.title,
+      fallback:
+        config.fallback_enabled !== savedConfig.fallback_enabled
+        || config.fallback_base_url !== savedConfig.fallback_base_url
+        || !!config.fallback_api_key?.trim()
+        || config.fallback_model !== savedConfig.fallback_model
+        || config.fallback_timeout_seconds !== savedConfig.fallback_timeout_seconds
+        || config.human_wait_timeout_seconds !== savedConfig.human_wait_timeout_seconds
+        || config.fallback_system_prompt !== savedConfig.fallback_system_prompt,
       registration:
         config.external_registration_enabled !== savedConfig.external_registration_enabled
         || config.email_verification_enabled !== savedConfig.email_verification_enabled

@@ -84,6 +84,13 @@ class Settings:
     geetest_captcha_id: str
     geetest_captcha_key: str
     geetest_api_server: str
+    fallback_enabled: bool
+    fallback_base_url: str
+    fallback_api_key: str
+    fallback_model: str
+    fallback_timeout_seconds: float
+    fallback_system_prompt: str
+    human_wait_timeout_seconds: float
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -174,6 +181,13 @@ class Settings:
             geetest_captcha_id=_first_non_empty("CHATAPI_GEETEST_CAPTCHA_ID", "GEETEST_CAPTCHA_ID", default=""),
             geetest_captcha_key=_first_non_empty("CHATAPI_GEETEST_CAPTCHA_KEY", "GEETEST_CAPTCHA_KEY", default=""),
             geetest_api_server=_first_non_empty("CHATAPI_GEETEST_API_SERVER", "GEETEST_API_SERVER", default="http://gcaptcha4.geetest.com"),
+            fallback_enabled=_first_non_empty("CHATAPI_FALLBACK_ENABLED", "FALLBACK_ENABLED", default="0") == "1",
+            fallback_base_url=_first_non_empty("CHATAPI_FALLBACK_BASE_URL", "FALLBACK_BASE_URL", default=""),
+            fallback_api_key=_first_non_empty("CHATAPI_FALLBACK_API_KEY", "FALLBACK_API_KEY", default=""),
+            fallback_model=_first_non_empty("CHATAPI_FALLBACK_MODEL", "FALLBACK_MODEL", default=""),
+            fallback_timeout_seconds=float(_first_non_empty("CHATAPI_FALLBACK_TIMEOUT_SECONDS", "FALLBACK_TIMEOUT_SECONDS", default="60")),
+            fallback_system_prompt=_first_non_empty("CHATAPI_FALLBACK_SYSTEM_PROMPT", "FALLBACK_SYSTEM_PROMPT", default=""),
+            human_wait_timeout_seconds=float(_first_non_empty("CHATAPI_HUMAN_WAIT_TIMEOUT_SECONDS", "HUMAN_WAIT_TIMEOUT_SECONDS", default="30")),
         )
 
 

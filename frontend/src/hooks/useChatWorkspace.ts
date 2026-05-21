@@ -91,6 +91,7 @@ export function useChatWorkspace(isMobile: boolean) {
   const selectedToolSchema =
     availableToolSchemas.find((item) => item.name === toolName) ?? null
   const visibleMessages = buildVisibleMessages(messages, draftBuffer)
+  const currentRequestId = getCurrentRequestId(messages)
 
   function setDraftBufferForConversation(conversationId: string, value: string) {
     if (!conversationId) return
@@ -311,6 +312,7 @@ export function useChatWorkspace(isMobile: boolean) {
         body: JSON.stringify({
           text: chunk,
           conversation_id: selectedConversationId || undefined,
+          request_id: currentRequestId || undefined,
         }),
       })
       setDraftBufferForConversation(
@@ -365,6 +367,7 @@ export function useChatWorkspace(isMobile: boolean) {
           body: JSON.stringify({
             text: pendingChunk,
             conversation_id: selectedConversationId || undefined,
+            request_id: currentRequestId || undefined,
           }),
         })
         setDraftBufferForConversation(
@@ -383,6 +386,7 @@ export function useChatWorkspace(isMobile: boolean) {
         tool_call_id:
           composerMode === 'tool_call' ? toolCallId.trim() || undefined : undefined,
         conversation_id: selectedConversationId || undefined,
+        request_id: currentRequestId || undefined,
       }
       const response = await requestJson<ResponsesPayload>('/api/chat/output/complete', {
         method: 'POST',
@@ -431,6 +435,7 @@ export function useChatWorkspace(isMobile: boolean) {
     chatScrollRef,
     composer,
     composerMode,
+    currentRequestId,
     conversations,
     deletingConversationId,
     draftBuffer,
@@ -487,4 +492,16 @@ export function useChatWorkspace(isMobile: boolean) {
     toolName,
     visibleMessages,
   }
+}
+
+function getCurrentRequestId(messages: MessageItem[]) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role !== 'user') continue
+    const metadataStatus = typeof message.metadata?.status === 'string' ? message.metadata.status : ''
+    if (message.status !== 'pending' && metadataStatus !== 'pending') continue
+    const requestId = message.metadata?.request_debug?.request_id
+    if (typeof requestId === 'string' && requestId.trim()) return requestId.trim()
+  }
+  return ''
 }

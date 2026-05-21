@@ -310,12 +310,14 @@ class AutomationRuleEngine:
                         conversation_id=conversation_id,
                         owner_id=owner_id,
                         text=rule.action_text,
+                        request_id=pending.request_id,
                     )
                 elif rule.action_type == "complete":
                     self._output_controller.complete_assistant_message(
                         conversation_id=conversation_id,
                         owner_id=owner_id,
                         provider="rule",
+                        request_id=pending.request_id,
                     )
                     return
                 elif rule.action_type == "error":
@@ -344,6 +346,7 @@ class AutomationRuleEngine:
                         arguments=tool_arguments,
                         provider="rule",
                         tool_call_id=tool_call_id,
+                        request_id=pending.request_id,
                     )
                     return
             except ValueError:

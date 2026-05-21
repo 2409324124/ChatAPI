@@ -175,6 +175,7 @@ export function WorkspaceRoute() {
             chatScrollRef={workspace.chatScrollRef}
             composer={workspace.composer}
             composerMode={workspace.composerMode}
+            currentRequestId={workspace.currentRequestId}
             draftBuffer={workspace.draftBuffer}
             handleComposerKeyDown={workspace.handleComposerKeyDown}
             isMobile={isMobile}

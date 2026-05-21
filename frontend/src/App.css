@@ -1300,6 +1300,16 @@
   min-width: 0;
 }
 
+.system-settings-compact-fallback {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.system-settings-compact-fallback .ant-input-affix-wrapper,
+.system-settings-compact-fallback .ant-input-group-wrapper,
+.system-settings-compact-fallback .ant-input-number-group-wrapper {
+  width: 100%;
+}
+
 .system-settings-number-input {
   width: 100%;
 }
@@ -2178,6 +2188,11 @@ body.image-preview-open {
 }
 
 .composer-hint {
+  color: var(--app-text-muted) !important;
+  font-size: 12px !important;
+}
+
+.composer-request-id {
   color: var(--app-text-muted) !important;
   font-size: 12px !important;
 }

@@ -94,7 +94,7 @@ class SystemConfigStore:
         _, domain = email.rsplit("@", 1)
         return domain.strip().lower() in domains
 
-    def get_system_config_snapshot(self) -> dict[str, Any]:
+    def get_system_config_snapshot(self, settings: Any | None = None) -> dict[str, Any]:
         api_key_limit_raw = self.get_system_config("value.api_key_limit_per_user", "0").strip()
         try:
             api_key_limit_per_user = max(0, int(api_key_limit_raw or "0"))
@@ -106,6 +106,10 @@ class SystemConfigStore:
         image_max_single_bytes = self._get_non_negative_int("value.image_max_single_bytes", 0)
         image_max_request_bytes = self._get_non_negative_int("value.image_max_request_bytes", 0)
         image_max_total_bytes = self._get_non_negative_int("value.image_max_total_bytes", 0)
+        fallback_api_key = self.get_system_config(
+            "value.fallback_api_key",
+            getattr(settings, "fallback_api_key", "") if settings is not None else "",
+        )
         return {
             "public_statistics": self.get_system_config_flag("public_statistics", False),
             "title_enabled": self.get_system_config_flag("flag.title", False),
@@ -131,6 +135,41 @@ class SystemConfigStore:
             "image_max_single_bytes": image_max_single_bytes,
             "image_max_request_bytes": image_max_request_bytes,
             "image_max_total_bytes": image_max_total_bytes,
+            "fallback_enabled": self.get_system_config_flag(
+                "flag.fallback_enabled",
+                bool(getattr(settings, "fallback_enabled", False)) if settings is not None else False,
+            ),
+            "fallback_base_url": self.get_system_config(
+                "value.fallback_base_url",
+                getattr(settings, "fallback_base_url", "") if settings is not None else "",
+            ),
+            "fallback_model": self.get_system_config(
+                "value.fallback_model",
+                getattr(settings, "fallback_model", "") if settings is not None else "",
+            ),
+            "fallback_timeout_seconds": self._get_positive_float(
+                "value.fallback_timeout_seconds",
+                float(getattr(settings, "fallback_timeout_seconds", 60) if settings is not None else 60),
+            ),
+            "fallback_system_prompt": self.get_system_config(
+                "value.fallback_system_prompt",
+                getattr(settings, "fallback_system_prompt", "") if settings is not None else "",
+            ),
+            "human_wait_timeout_seconds": self._get_positive_float(
+                "value.human_wait_timeout_seconds",
+                float(getattr(settings, "human_wait_timeout_seconds", 30) if settings is not None else 30),
+            ),
+            "has_fallback_api_key": bool(fallback_api_key.strip()),
+        }
+
+    def get_fallback_config(self, settings: Any) -> dict[str, Any]:
+        snapshot = self.get_system_config_snapshot(settings)
+        return {
+            **snapshot,
+            "fallback_api_key": self.get_system_config(
+                "value.fallback_api_key",
+                getattr(settings, "fallback_api_key", ""),
+            ),
         }
 
     def _get_non_negative_int(self, key: str, default: int) -> int:
@@ -142,6 +181,12 @@ class SystemConfigStore:
     def _get_positive_int(self, key: str, default: int) -> int:
         try:
             return max(1, int(self.get_system_config(key, str(default)) or default))
+        except ValueError:
+            return default
+
+    def _get_positive_float(self, key: str, default: float) -> float:
+        try:
+            return max(0.001, float(self.get_system_config(key, str(default)) or default))
         except ValueError:
             return default
 
@@ -229,6 +274,24 @@ class SystemConfigStore:
         self.set_system_config("value.image_max_single_bytes", str(image_max_single_bytes))
         self.set_system_config("value.image_max_request_bytes", str(image_max_request_bytes))
         self.set_system_config("value.image_max_total_bytes", str(image_max_total_bytes))
+        self.set_system_config(
+            "flag.fallback_enabled",
+            "1" if bool(data.get("fallback_enabled")) else "0",
+        )
+        self.set_system_config("value.fallback_base_url", str(data.get("fallback_base_url", "")))
+        fallback_api_key = str(data.get("fallback_api_key", "")) if "fallback_api_key" in data else ""
+        if fallback_api_key:
+            self.set_system_config("value.fallback_api_key", fallback_api_key)
+        self.set_system_config("value.fallback_model", str(data.get("fallback_model", "")))
+        self.set_system_config(
+            "value.fallback_timeout_seconds",
+            str(self._normalize_positive_config_float(data, "fallback_timeout_seconds", "Fallback 超时时间必须是大于 0 的数字", default=60)),
+        )
+        self.set_system_config("value.fallback_system_prompt", str(data.get("fallback_system_prompt", "")))
+        self.set_system_config(
+            "value.human_wait_timeout_seconds",
+            str(self._normalize_positive_config_float(data, "human_wait_timeout_seconds", "人工等待超时时间必须是大于 0 的数字", default=30)),
+        )
 
     def _normalize_non_negative_config_int(
         self,
@@ -241,6 +304,22 @@ class SystemConfigStore:
         except (TypeError, ValueError) as exc:
             raise ValueError(message) from exc
         if value < 0:
+            raise ValueError(message)
+        return value
+
+    def _normalize_positive_config_float(
+        self,
+        data: dict[str, Any],
+        key: str,
+        message: str,
+        *,
+        default: float,
+    ) -> float:
+        try:
+            value = float(data.get(key, default) or default)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(message) from exc
+        if value <= 0:
             raise ValueError(message)
         return value
 
